@@ -47,10 +47,10 @@ Each of these forms is accepted:
 | Input | Parsed as | Canonical (`Quote.symbol`) |
 |---|---|---|
 | `"ATHEX:EXAE"`, `"NASDAQ:AAPL"` | exchange-qualified | `ATHEX:EXAE`, `NASDAQ:AAPL` |
-| `"EXAE.AT"`, `"VOD.L"`, `"SAP.DE"` | Yahoo-style suffix | `ATHEX:EXAE`, `LSE:VOD`, `XETRA:SAP` |
+| `"EXAE.AT"`, `"VOD.L"`, `"SAP.DE"`, `"VOLV-B.ST"` | Yahoo-style suffix | `ATHEX:EXAE`, `LSE:VOD`, `XETRA:SAP`, `STO:VOLV-B` |
 | `"AAPL"` | plain ticker, provider default (US) | `AAPL` |
 
-The known exchanges are ATHEX, NASDAQ, NYSE, LSE and XETRA (`symbols.YAHOO_SUFFIXES`). An unknown exchange prefix raises `InvalidSymbol`. An unknown suffix such as `BRK.B` is treated as part of a plain ticker.
+The known exchanges are ATHEX, NASDAQ, NYSE, LSE, XETRA and STO, Nasdaq Stockholm (`symbols.YAHOO_SUFFIXES`). An unknown exchange prefix raises `InvalidSymbol`. An unknown suffix such as `BRK.B` is treated as part of a plain ticker.
 
 ### Quotes
 
