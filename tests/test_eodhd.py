@@ -130,6 +130,7 @@ def test_missing_api_key_is_a_configuration_error(monkeypatch: pytest.MonkeyPatc
         (Symbol("MSFT", "NASDAQ"), "MSFT.US"),
         (Symbol("VOD", "LSE"), "VOD.LSE"),
         (Symbol("SAP", "XETRA"), "SAP.XETRA"),
+        (Symbol("VOLV-B", "STO"), "VOLV-B.ST"),
     ],
 )
 def test_eodhd_symbol(symbol: Symbol, expected: str) -> None:

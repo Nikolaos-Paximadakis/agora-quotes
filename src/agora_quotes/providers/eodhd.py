@@ -43,14 +43,17 @@ EXCHANGE_CODES: dict[str, str] = {
     "NYSE": "US",
     "LSE": "LSE",
     "XETRA": "XETRA",
+    "STO": "ST",
 }
 TIMEZONES: dict[str, str] = {
     "AT": "Europe/Athens",
     "US": "America/New_York",
     "LSE": "Europe/London",
     "XETRA": "Europe/Berlin",
+    "ST": "Europe/Stockholm",
 }
-# LSE is left out: its listings are quoted in GBX, GBP or USD.
+# LSE is left out: its listings are quoted in GBX, GBP or USD. So is Stockholm (ST): most are in
+# SEK, but some funds and certificates there are in EUR.
 CURRENCIES: dict[str, str] = {"AT": "EUR", "US": "USD", "XETRA": "EUR"}
 PERIODS: dict[str, str] = {"1d": "d", "1wk": "w", "1mo": "m"}
 # The free plan serves daily bars back to about a year ago (366 days, measured

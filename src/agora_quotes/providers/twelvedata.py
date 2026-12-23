@@ -48,6 +48,7 @@ MIC_CODES: dict[str, str] = {
     "NYSE": "XNYS",
     "LSE": "XLON",
     "XETRA": "XETR",
+    "STO": "XSTO",
 }
 INTERVALS: dict[str, str] = {
     "1m": "1min",
