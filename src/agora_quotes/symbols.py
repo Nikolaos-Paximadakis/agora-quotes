@@ -24,6 +24,9 @@ YAHOO_SUFFIXES: dict[str, str] = {
     "LSE": ".L",
     "XETRA": ".DE",
     "STO": ".ST",
+    "PAR": ".PA",
+    "CPH": ".CO",
+    "OSL": ".OL",
 }
 _EXCHANGE_BY_SUFFIX = {suffix: exch for exch, suffix in YAHOO_SUFFIXES.items() if suffix}
 _TICKER = re.compile(r"[A-Z0-9][A-Z0-9.\-]*")
