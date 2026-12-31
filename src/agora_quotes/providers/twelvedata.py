@@ -49,6 +49,9 @@ MIC_CODES: dict[str, str] = {
     "LSE": "XLON",
     "XETRA": "XETR",
     "STO": "XSTO",
+    "PAR": "XPAR",
+    "CPH": "XCSE",
+    "OSL": "XOSL",
 }
 INTERVALS: dict[str, str] = {
     "1m": "1min",

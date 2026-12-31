@@ -50,7 +50,7 @@ Each of these forms is accepted:
 | `"EXAE.AT"`, `"VOD.L"`, `"SAP.DE"`, `"VOLV-B.ST"` | Yahoo-style suffix | `ATHEX:EXAE`, `LSE:VOD`, `XETRA:SAP`, `STO:VOLV-B` |
 | `"AAPL"` | plain ticker, provider default (US) | `AAPL` |
 
-The known exchanges are ATHEX, NASDAQ, NYSE, LSE, XETRA and STO, Nasdaq Stockholm (`symbols.YAHOO_SUFFIXES`). An unknown exchange prefix raises `InvalidSymbol`. An unknown suffix such as `BRK.B` is treated as part of a plain ticker.
+The known exchanges are ATHEX, NASDAQ, NYSE, LSE, XETRA, STO (Nasdaq Stockholm), PAR (Euronext Paris), CPH (Nasdaq Copenhagen) and OSL (Oslo Børs) (`symbols.YAHOO_SUFFIXES`). An unknown exchange prefix raises `InvalidSymbol`. An unknown suffix such as `BRK.B` is treated as part of a plain ticker.
 
 ### Quotes
 

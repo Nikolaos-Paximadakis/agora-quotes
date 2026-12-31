@@ -44,6 +44,9 @@ EXCHANGE_CODES: dict[str, str] = {
     "LSE": "LSE",
     "XETRA": "XETRA",
     "STO": "ST",
+    "PAR": "PA",
+    "CPH": "CO",
+    "OSL": "OL",
 }
 TIMEZONES: dict[str, str] = {
     "AT": "Europe/Athens",
@@ -51,9 +54,13 @@ TIMEZONES: dict[str, str] = {
     "LSE": "Europe/London",
     "XETRA": "Europe/Berlin",
     "ST": "Europe/Stockholm",
+    "PA": "Europe/Paris",
+    "CO": "Europe/Copenhagen",
+    "OL": "Europe/Oslo",
 }
 # LSE is left out: its listings are quoted in GBX, GBP or USD. So is Stockholm (ST): most are in
-# SEK, but some funds and certificates there are in EUR.
+# SEK, but some funds and certificates there are in EUR. Paris (PA), Copenhagen (CO) and Oslo
+# (OL) are left out for the same reason: not every listing is in the local currency.
 CURRENCIES: dict[str, str] = {"AT": "EUR", "US": "USD", "XETRA": "EUR"}
 PERIODS: dict[str, str] = {"1d": "d", "1wk": "w", "1mo": "m"}
 # The free plan serves daily bars back to about a year ago (366 days, measured

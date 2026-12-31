@@ -19,6 +19,9 @@ from agora_quotes.symbols import YAHOO_SUFFIXES, Symbol, parse
         ("VOD.L", Symbol("VOD", "LSE")),
         ("SAP.DE", Symbol("SAP", "XETRA")),
         ("VOLV-B.ST", Symbol("VOLV-B", "STO")),
+        ("MC.PA", Symbol("MC", "PAR")),
+        ("NOVO-B.CO", Symbol("NOVO-B", "CPH")),
+        ("EQNR.OL", Symbol("EQNR", "OSL")),
     ],
 )
 def test_parse(raw: str, expected: Symbol) -> None:
@@ -44,6 +47,9 @@ def test_invalid_symbol_is_also_value_error() -> None:
         (Symbol("AAPL"), "AAPL", "AAPL"),
         (Symbol("VOD", "LSE"), "LSE:VOD", "VOD.L"),
         (Symbol("VOLV-B", "STO"), "STO:VOLV-B", "VOLV-B.ST"),
+        (Symbol("MC", "PAR"), "PAR:MC", "MC.PA"),
+        (Symbol("NOVO-B", "CPH"), "CPH:NOVO-B", "NOVO-B.CO"),
+        (Symbol("EQNR", "OSL"), "OSL:EQNR", "EQNR.OL"),
     ],
 )
 def test_formatting(symbol: Symbol, canonical: str, yahoo: str) -> None:
