@@ -2,10 +2,11 @@
 
 from datetime import date, datetime, timezone
 from typing import Any
-from unittest.mock import MagicMock, PropertyMock
+from unittest.mock import PropertyMock
 
 import pandas as pd
 import pytest
+import yfinance.data
 from yfinance.exceptions import YFRateLimitError
 
 from agora_quotes import Dividend, ProviderError, RateLimited, Split, SymbolNotFound
@@ -26,11 +27,28 @@ def series(rows: list[tuple[str, float]], name: str = "Dividends") -> pd.Series:
     )
 
 
+class FakeTicker:
+    def __init__(self, splits: pd.Series, dividends: Any, price: float | None) -> None:
+        self.info = {"regularMarketPrice": price}
+        self.dividends = dividends
+        column = dividends["Dividends"] if isinstance(dividends, pd.DataFrame) else dividends
+        prices = series([("2000-01-03", 10.0)], "Close")
+        columns = {"Close": prices, "Stock Splits": splits, "Dividends": column}
+        self.full = pd.DataFrame(columns).sort_index()
+        for name in ("Stock Splits", "Dividends"):
+            self.full[name] = self.full[name].fillna(0.0)
+
+    def history(self, **kwargs: Any) -> pd.DataFrame:
+        assert kwargs["period"] == "max" and kwargs["actions"] is True
+        return self.full
+
+
 def fake(
     monkeypatch: pytest.MonkeyPatch, splits: Any, dividends: Any, price: float | None = 10.0
-) -> None:
-    ticker = MagicMock(info={"regularMarketPrice": price}, splits=splits, dividends=dividends)
+) -> FakeTicker:
+    ticker = FakeTicker(splits, dividends, price)
     monkeypatch.setattr(yahoo.yf, "Ticker", lambda s: ticker)
+    return ticker
 
 
 def test_dividends_are_unadjusted_by_every_later_split(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -67,11 +85,15 @@ def test_bounds_are_exchange_dates_with_the_end_excluded(monkeypatch: pytest.Mon
 
 
 def test_a_dividend_in_another_currency_keeps_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    frame = series([("2024-11-24", 0.05), ("2025-11-24", 0.06)]).to_frame()
-    frame["currency"] = ["USD", ""]
+    frame = series([("2023-11-24", 0.04), ("2024-11-24", 0.05), ("2025-11-24", 0.06)]).to_frame()
+    frame["currency"] = ["USD", "", float("nan")]
     fake(monkeypatch, splits=series([]), dividends=frame)
     dividends = YahooProvider().get_actions(EXAE, START, END).dividends
-    assert [(d.amount, d.currency) for d in dividends] == [(0.05, "USD"), (0.06, None)]
+    assert [(d.amount, d.currency) for d in dividends] == [
+        (0.04, "USD"),
+        (0.05, None),
+        (0.06, None),
+    ]
 
 
 def test_zero_and_missing_amounts_are_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -82,42 +104,84 @@ def test_zero_and_missing_amounts_are_skipped(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_a_known_stock_without_actions_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake(monkeypatch, splits=pd.Series(dtype=float), dividends=pd.Series(dtype=float))
+    fake(monkeypatch, splits=series([]), dividends=series([]))
     actions = YahooProvider().get_actions(EXAE, START, END)
     assert actions.splits == () and actions.dividends == ()
 
 
-@pytest.mark.parametrize("unread", [None, pd.Series(dtype=float)], ids=["none", "empty"])
-def test_an_unknown_symbol_is_not_found(monkeypatch: pytest.MonkeyPatch, unread: Any) -> None:
-    fake(monkeypatch, splits=unread, dividends=unread, price=None)
+def test_an_unknown_symbol_is_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake(monkeypatch, splits=series([]), dividends=series([]), price=None).full = pd.DataFrame()
     with pytest.raises(SymbolNotFound):
         YahooProvider().get_actions(EXAE, START, END)
 
 
-@pytest.mark.parametrize("missing", ["splits", "dividends"])
-def test_unreadable_actions_raise_instead_of_reading_as_none(
-    monkeypatch: pytest.MonkeyPatch, missing: str
+def test_an_unread_history_raises_instead_of_reading_as_no_actions(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    parts: dict[str, Any] = {
-        "splits": series([("2022-03-16", 3.0)]),
-        "dividends": series([("2022-03-16", 0.1)]),
-    }
-    fake(monkeypatch, **{**parts, missing: None})
-    with pytest.raises(ProviderError, match="unavailable"):
+    fake(monkeypatch, splits=series([]), dividends=series([])).full = pd.DataFrame()
+    with pytest.raises(ProviderError, match="corporate actions unavailable"):
         YahooProvider().get_actions(EXAE, START, END)
 
 
+@pytest.mark.parametrize("unread", [None, pd.Series(dtype=float)], ids=["none", "empty"])
+def test_unread_dividends_raise_when_the_history_shows_some(
+    monkeypatch: pytest.MonkeyPatch, unread: Any
+) -> None:
+    ticker = fake(monkeypatch, splits=series([]), dividends=series([("2024-01-04", 0.5)]))
+    ticker.dividends = unread
+    with pytest.raises(ProviderError, match="dividends unavailable"):
+        YahooProvider().get_actions(EXAE, START, END)
+
+
+@pytest.mark.parametrize("part", ["history", "dividends"])
 @pytest.mark.parametrize(
     ("vendor_exc", "expected"),
     [(YFRateLimitError(), RateLimited), (ConnectionError("boom"), ProviderError)],
 )
 def test_vendor_exceptions_are_wrapped(
-    monkeypatch: pytest.MonkeyPatch, vendor_exc: Exception, expected: type[Exception]
+    monkeypatch: pytest.MonkeyPatch, part: str, vendor_exc: Exception, expected: type[Exception]
 ) -> None:
-    class Exploding:
-        splits = PropertyMock(side_effect=vendor_exc)
-
-    monkeypatch.setattr(yahoo.yf, "Ticker", lambda s: Exploding())
+    fake(monkeypatch, splits=series([]), dividends=series([("2024-01-04", 0.5)]))
+    monkeypatch.setattr(FakeTicker, part, PropertyMock(side_effect=vendor_exc), raising=False)
+    if part == "dividends":
+        ticker = object.__new__(FakeTicker)
+        ticker.full = pd.DataFrame({"Stock Splits": [0.0], "Dividends": [0.5]})
+        monkeypatch.setattr(yahoo.yf, "Ticker", lambda s: ticker)
     with pytest.raises(expected) as exc:
         YahooProvider().get_actions(EXAE, START, END)
     assert exc.value.__cause__ is vendor_exc
+
+
+@pytest.mark.parametrize("method", ["get_actions", "get_history"])
+def test_a_failed_full_history_request_raises_with_the_real_yfinance(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Drives yfinance itself: what its attributes hold after a failure varies by version."""
+    day = pd.DatetimeIndex([pd.Timestamp("2024-01-04", tz="Europe/Athens")])
+    prices = {c: [10.0] for c in ("Open", "High", "Low", "Close", "Volume")}
+
+    class HalfDown(yahoo.yf.Ticker):  # type: ignore[misc]
+        info = property(lambda self: {"regularMarketPrice": 10.0})
+
+        def history(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
+            if "start" in kwargs:
+                return pd.DataFrame(prices, index=day)
+            return super().history(*args, **kwargs)
+
+    requests: list[str] = []
+
+    def down(self: Any, url: str, *args: Any, **kwargs: Any) -> Any:
+        # Refused here: yfinance's HTTP client (libcurl) bypasses conftest's socket block.
+        requests.append(url)
+        raise ConnectionError("down")
+
+    for name in ("get", "cache_get"):
+        monkeypatch.setattr(yfinance.data.YfData, name, down)
+    monkeypatch.setattr(yahoo.yf, "Ticker", HalfDown)
+    provider = YahooProvider()
+    with pytest.raises(ProviderError):
+        if method == "get_actions":
+            provider.get_actions(EXAE, START, END)
+        else:
+            provider.get_history(EXAE, START, END, "1d")
+    assert requests

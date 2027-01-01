@@ -66,6 +66,10 @@ class Bar:
 class Split:
     """A share split. ``ratio`` is new shares per old share (2.0 = 2-for-1, 0.1 = 1-for-10).
 
+    A source may list other price adjustments as splits: Yahoo has GE's 2023
+    spin-off as 1.281. The ratio is right for adjusting prices, but check what
+    the event was before multiplying a number of shares by it.
+
     ``ex_date`` is the first session at the new price, in exchange time.
     """
 
