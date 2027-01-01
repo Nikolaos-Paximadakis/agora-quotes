@@ -58,9 +58,9 @@ def splits_series(rows: list[tuple[str, float]], tz: str = "Europe/Athens") -> p
 
 
 class FakeTicker:
-    """Answers ``history``: ``ranged`` for a range, ``full`` for the whole history.
+    """Answers ``history``: ``ranged`` for a range, or the whole history.
 
-    ``full`` is built from ``splits``; set ``failure`` to an empty frame or an
+    The whole history is built from ``splits``; set ``failure`` to an empty frame or an
     exception for a full history that can't be read.
     """
 
@@ -68,6 +68,7 @@ class FakeTicker:
         self.info = info
         self.ranged = MagicMock(return_value=history_frame([]))
         self.splits = splits_series([])
+        self.dividends = pd.Series(dtype=float)
         self.failure: Any = None
 
     def history(self, **kwargs: Any) -> pd.DataFrame:
@@ -78,6 +79,7 @@ class FakeTicker:
         if self.failure is not None:
             return self.failure
         frame = self.splits.to_frame()
+        frame["Dividends"] = 0.0
         frame.loc[pd.Timestamp("2000-01-03", tz=frame.index.tz)] = 0.0  # a day without a split
         return frame
 

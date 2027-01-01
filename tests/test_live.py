@@ -152,3 +152,12 @@ def test_live_actions_are_unadjusted_for_later_splits() -> None:
 def test_live_actions_of_an_unknown_symbol() -> None:
     with pytest.raises(aq.SymbolNotFound):
         aq.get_actions("NOPEZZZ.AT", start="2026-01-01")
+
+
+def test_live_split_on_a_closed_day_keeps_its_date() -> None:
+    # PUMA split 10:1 on Whit Monday 2019-06-10, with no session; the Friday before
+    # closed at 557.0. yfinance's history frame puts the split on that Friday.
+    actions = aq.get_actions("XETRA:PUM", start="2019-06-01", end="2019-07-01")
+    assert [(s.ex_date.isoformat(), s.ratio) for s in actions.splits] == [("2019-06-10", 10.0)]
+    bars = aq.get_history("XETRA:PUM", start="2019-06-07", end="2019-06-08")
+    assert [b.close for b in bars] == [pytest.approx(557.0, abs=0.1)]

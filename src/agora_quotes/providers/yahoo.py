@@ -172,13 +172,12 @@ class YahooProvider:
         """
         first, last = bar_dates(start, end, "1d")
         ticker = yf.Ticker(yahoo_symbol(symbol))
-        full = self._full_history(ticker)
-        if full is None:
+        events = self._events(ticker)
+        if events is None:
             if self._info(symbol).get("regularMarketPrice") is None:
                 raise SymbolNotFound(str(symbol), self.name)
             raise ProviderError("corporate actions unavailable", self.name)
-        splits = _split_ratios(full)
-        dividends = self._dividends(ticker) if (full["Dividends"] > 0).any() else []
+        splits, dividends = events
         return CorporateActions(
             splits=tuple(
                 Split(str(symbol), ts.date(), ratio, self.name)
@@ -198,40 +197,36 @@ class YahooProvider:
             ),
         )
 
-    def _full_history(self, ticker: Any) -> Any | None:
-        """Every daily row Yahoo has, with its splits and dividends; None if unread.
+    def _events(
+        self, ticker: Any
+    ) -> tuple[list[tuple[Any, float]], list[tuple[Any, float, str | None]]] | None:
+        """Every split (timestamp, new shares per old share) and every dividend
+        (timestamp, amount, currency) Yahoo knows; None if they can't be read.
 
-        The actions are read from here, not from ``Ticker.splits``, because a
-        frame with prices proves that the read worked. ``Ticker.splits`` after a
-        failed read is None in some yfinance versions and an empty series in
-        others, and the empty one looks like a stock that never split.
+        Two requests, because neither source is enough alone. ``Ticker.splits``
+        and ``Ticker.dividends`` have the true dates and currencies, but after a
+        failed read some yfinance versions leave them empty, which looks like a
+        stock without any. The full-history frame is empty only when the read
+        failed, but it moves an event from a day without a price row to the row
+        before, merges two that land together, and drops a dividend's currency.
+        So the frame is the proof and the attributes are the answer.
         """
         try:
             with _quiet_yfinance():
                 df = ticker.history(period="max", interval="1d", auto_adjust=False, actions=True)
+                splits, dividends = ticker.splits, ticker.dividends
         except YFRateLimitError as e:
             raise RateLimited(self.name) from e
         except Exception as e:  # yfinance raises many unrelated types
-            raise ProviderError(f"full history: {type(e).__name__}: {e}", self.name) from e
-        return None if df is None or df.empty else df
-
-    def _dividends(self, ticker: Any) -> list[tuple[Any, float, str | None]]:
-        """(timestamp, amount, currency) of a stock known to have paid dividends.
-
-        ``Ticker.dividends`` costs a second request, but ``history`` drops the
-        currency when it differs from the price's, without saying so.
-        """
-        try:
-            with _quiet_yfinance():
-                dividends = ticker.dividends
-        except YFRateLimitError as e:
-            raise RateLimited(self.name) from e
-        except Exception as e:  # yfinance raises many unrelated types
-            raise ProviderError(f"dividends: {type(e).__name__}: {e}", self.name) from e
-        rows = [] if dividends is None else _dividend_rows(dividends)
-        if not rows:
-            raise ProviderError("dividends unavailable", self.name)
-        return rows
+            raise ProviderError(f"corporate actions: {type(e).__name__}: {e}", self.name) from e
+        if df is None or df.empty or splits is None or dividends is None:
+            return None
+        ratios, amounts = _split_rows(splits), _dividend_rows(dividends)
+        if (not ratios and (df["Stock Splits"] > 0).any()) or (
+            not amounts and (df["Dividends"] > 0).any()
+        ):
+            return None
+        return ratios, amounts
 
     def _splits(self, ticker: Any) -> list[tuple[Any, float]]:
         """Every split Yahoo knows for ``ticker``: (timestamp, new shares per old share).
@@ -240,12 +235,12 @@ class YahooProvider:
         flag only covers dividends), so the splits are needed to undo it. Fails
         closed: if they can't be read, the bars would be silently adjusted.
         """
-        full = self._full_history(ticker)
-        if full is None:
+        events = self._events(ticker)
+        if events is None:
             raise ProviderError(
                 "split history unavailable; refusing to return split-adjusted prices", self.name
             )
-        return _split_ratios(full)
+        return events[0]
 
     async def stream(self, symbols: Sequence[Symbol]) -> AsyncGenerator[Quote, None]:
         """Yield a quote for every regular-session price update until cancelled.
@@ -350,8 +345,8 @@ async def _close(sock: Any) -> None:
         await sock.close()
 
 
-def _split_ratios(full: Any) -> list[tuple[Any, float]]:
-    return [(ts, float(ratio)) for ts, ratio in full["Stock Splits"].items() if ratio > 0]
+def _split_rows(splits: Any) -> list[tuple[Any, float]]:
+    return [(ts, float(ratio)) for ts, ratio in splits.items() if ratio > 0]
 
 
 def _dividend_rows(dividends: Any) -> list[tuple[Any, float, str | None]]:
@@ -376,8 +371,8 @@ def _split_factor(bar_time: Any, splits: list[tuple[Any, float]]) -> float:
 
     Compared by date in the split's own timezone, not by instant: Yahoo stamps a
     split at the market open (10:30 Athens, 09:30 New York) and a daily bar at
-    local midnight, so by instant the split day's own bar, already post-split,
-    could count as before it.
+    local midnight, so the split day's own bar, already post-split, would
+    otherwise count as before it.
     """
     factor = 1.0
     for split_time, ratio in splits:
