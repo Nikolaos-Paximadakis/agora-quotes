@@ -62,12 +62,28 @@ The known exchanges are ATHEX, NASDAQ, NYSE, LSE, XETRA, STO (Nasdaq Stockholm),
 
 - **Arguments.** `start` and `end` take an ISO string, a `date` or a timezone-aware `datetime`. For intraday bars a date means midnight UTC. Intervals: `1m`, `5m`, `15m`, `1h`, `1d`, `1wk`, `1mo`.
 - **Bounds.** Intraday bars satisfy `start <= timestamp < end`. Daily, weekly and monthly bars are picked by their **trading date on the exchange**: dates from `start`'s date up to, but not including, `end`'s date. A datetime's date is taken in its own timezone, so `datetime(2026, 1, 6, tzinfo=ZoneInfo("Europe/Athens"))` means 6 January; an `end` after midnight includes that day. So `start="2018-08-27", end="2018-08-28"` is the 27 August session on any exchange, even though an Athens bar starts at Athens midnight, which is `2018-08-26T21:00Z`. A weekly or monthly bar counts when its week or month overlaps the range, so `start="2026-01-15", interval="1mo"` starts with the January bar.
-- **Prices** are **unadjusted** for splits and dividends: each bar is the price that actually traded that day, so it can be multiplied by the quantity held that day. Yahoo serves split-adjusted closes even with dividend adjustment off, so the Yahoo adapter reads the symbol's split history (one extra request) and undoes every split dated after each bar; if that history can't be read, the call raises `ProviderError` rather than return adjusted prices. Volume is un-adjusted the same way. Because Yahoo stores prices as float32, a bar from before a large reverse split carries only the digits Yahoo kept.
+- **Prices** are **unadjusted** for splits and dividends: each bar is the price that actually traded that day, so it can be multiplied by the quantity held that day. Yahoo serves split-adjusted closes even with dividend adjustment off, so the Yahoo adapter also reads the symbol's splits (two extra requests: one of them proves that an empty answer is not a failed one) and undoes every split dated after each bar; if that history can't be read, the call raises `ProviderError` rather than return adjusted prices. Volume is un-adjusted the same way. Because Yahoo stores prices as float32, a bar from before a large reverse split carries only the digits Yahoo kept.
 - **Suspensions.** Yahoo can fill a trading suspension with flat zero-volume bars repeating a stale price, and occasionally serves an outlier; check `volume` before trusting a single bar.
 - **Results.** A range with no trading returns `[]`; an unknown symbol raises `SymbolNotFound`.
 - **Intraday limits.** Yahoo serves intraday data only for recent periods: `1m` for 30 days, `5m`/`15m` for 60 days, `1h` for 730 days. Older requests raise `ProviderError`.
 - **Twelve Data** returns at most 5000 bars per request. A range that reaches that cap raises `ProviderError` rather than silently returning a truncated list; ask for a shorter range.
 - **EODHD** serves at most 120 days of `1m` bars and 600 days of `5m`/`15m` bars per request (7200 days of `1h`). Longer ranges raise `ProviderError` before any request is made. The free plan serves one year of daily history; a range reaching further back raises `ProviderError` instead of returning only its recent part (or `[]`), so a fallback provider can answer it. Weekly and monthly bars start on the first trading day of the week or month. EODHD's free plan has no intraday data, so intraday requests on it raise `ProviderError`.
+
+### Splits and dividends
+
+`get_actions(symbol, start, end=None)` returns a `CorporateActions` with two tuples, oldest first. Dates are ex-dates on the exchange, bounded like daily bars (`end`'s own date is excluded).
+
+```python
+actions = aq.get_actions("AAPL", start="2020-01-01")
+actions.splits[0].ex_date, actions.splits[0].ratio         # 2020-08-31, 4.0 (new shares per old)
+actions.dividends[0].ex_date, actions.dividends[0].amount  # per share held that day
+```
+
+- **Amounts are unadjusted**, like bar prices, so the two can be combined: to adjust a series for splits, divide each close by the ratio of every split after it.
+- **Currency.** `Dividend.currency` is set when the source names one; it can differ from the currency the stock is quoted in. `None` means the source named none.
+- **Coverage.** Yahoo lists splits and cash dividends, no mergers or delistings. Some of its "splits" are price adjustments for another event (GE's 2023 spin-off is 1.281), so a ratio is right for adjusting prices but not always for counting shares. A date can be a few days off and a dividend can be listed twice, so check before relying on a single entry.
+- **Empty is not unknown.** No actions returns empty tuples; a source that can't be read raises.
+- **Providers.** Only Yahoo supports this for now. Without a provider that does, the call raises `ConfigurationError`.
 
 ### Streaming
 
@@ -146,7 +162,7 @@ Check the current terms before showing quotes to anyone other than yourself.
 
 ## Adding a provider
 
-1. Create `src/agora_quotes/providers/<name>.py` with a class that has a `name` attribute and the `get_quote`, `get_quotes` and `get_history` methods of `providers/base.py:Provider`. Methods receive parsed `Symbol` objects; convert them to the vendor's format (see `yahoo_symbol`) and set `Quote.symbol`/`Bar.symbol` to `str(symbol)`. Add `stream` (an async generator, see `providers/base.py:StreamingProvider`) if the source can push updates; `aq.stream` picks it up automatically.
+1. Create `src/agora_quotes/providers/<name>.py` with a class that has a `name` attribute and the `get_quote`, `get_quotes` and `get_history` methods of `providers/base.py:Provider`. Methods receive parsed `Symbol` objects; convert them to the vendor's format (see `yahoo_symbol`) and set `Quote.symbol`/`Bar.symbol` to `str(symbol)`. Add `get_actions` (see `providers/base.py:ActionsProvider`) if the source has splits and dividends. Add `stream` (an async generator, see `providers/base.py:StreamingProvider`) if the source can push updates; `aq.stream` picks it up automatically.
 2. Convert vendor responses into `Quote`/`Bar` with UTC timestamps. Set `delayed=False` only when the source says the data is real-time.
 3. Catch vendor exceptions and re-raise them as `SymbolNotFound`, `RateLimited` or `ProviderError` (`raise ... from e`).
 4. Read any API key from an environment variable and add it to `.env.example`.

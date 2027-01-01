@@ -139,3 +139,25 @@ def test_live_eodhd_intraday(monkeypatch: pytest.MonkeyPatch) -> None:
             pytest.skip("the EODHD plan has no intraday data")
         raise
     assert len(bars) == 8
+
+
+def test_live_actions_are_unadjusted_for_later_splits() -> None:
+    # Apple paid $0.82 on 2020-08-07, before its 4:1 split of 2020-08-31; Yahoo serves 0.205.
+    actions = aq.get_actions("AAPL", start="2020-08-01", end="2020-09-01")
+    assert [(s.ex_date.isoformat(), s.ratio) for s in actions.splits] == [("2020-08-31", 4.0)]
+    assert [d.ex_date.isoformat() for d in actions.dividends] == ["2020-08-07"]
+    assert actions.dividends[0].amount == pytest.approx(0.82, abs=0.001)
+
+
+def test_live_actions_of_an_unknown_symbol() -> None:
+    with pytest.raises(aq.SymbolNotFound):
+        aq.get_actions("NOPEZZZ.AT", start="2026-01-01")
+
+
+def test_live_split_on_a_closed_day_keeps_its_date() -> None:
+    # PUMA split 10:1 on Whit Monday 2019-06-10, with no session; the Friday before
+    # closed at 557.0. yfinance's history frame puts the split on that Friday.
+    actions = aq.get_actions("XETRA:PUM", start="2019-06-01", end="2019-07-01")
+    assert [(s.ex_date.isoformat(), s.ratio) for s in actions.splits] == [("2019-06-10", 10.0)]
+    bars = aq.get_history("XETRA:PUM", start="2019-06-07", end="2019-06-08")
+    assert [b.close for b in bars] == [pytest.approx(557.0, abs=0.1)]

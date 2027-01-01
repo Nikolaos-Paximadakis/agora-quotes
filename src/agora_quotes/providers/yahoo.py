@@ -23,7 +23,7 @@ import yfinance as yf
 from yfinance.exceptions import YFRateLimitError
 
 from agora_quotes.errors import AgoraQuotesError, ProviderError, RateLimited, SymbolNotFound
-from agora_quotes.models import Bar, Interval, Quote
+from agora_quotes.models import Bar, CorporateActions, Dividend, Interval, Quote, Split
 from agora_quotes.providers.base import bar_dates
 from agora_quotes.symbols import YAHOO_SUFFIXES, Symbol
 
@@ -164,6 +164,72 @@ class YahooProvider:
             )
         return bars
 
+    def get_actions(self, symbol: Symbol, start: datetime, end: datetime) -> CorporateActions:
+        """Splits and dividends with an ex-date in range.
+
+        Yahoo divides a dividend by every later split, as it does prices, so the
+        amounts are un-adjusted with all known splits, not only those in range.
+        """
+        first, last = bar_dates(start, end, "1d")
+        ticker = yf.Ticker(yahoo_symbol(symbol))
+        events = self._events(ticker)
+        if events is None:
+            if self._info(symbol).get("regularMarketPrice") is None:
+                raise SymbolNotFound(str(symbol), self.name)
+            raise ProviderError("corporate actions unavailable", self.name)
+        splits, dividends = events
+        return CorporateActions(
+            splits=tuple(
+                Split(str(symbol), ts.date(), ratio, self.name)
+                for ts, ratio in splits
+                if first <= ts.date() <= last
+            ),
+            dividends=tuple(
+                Dividend(
+                    symbol=str(symbol),
+                    ex_date=ts.date(),
+                    amount=_unadjust(amount, _split_factor(ts, splits)),
+                    currency=currency,
+                    source=self.name,
+                )
+                for ts, amount, currency in dividends
+                if first <= ts.date() <= last
+            ),
+        )
+
+    def _events(
+        self, ticker: Any
+    ) -> tuple[list[tuple[Any, float]], list[tuple[Any, float, str | None]]] | None:
+        """Every split (timestamp, new shares per old share) and every dividend
+        (timestamp, amount, currency) Yahoo knows; None if they can't be read.
+
+        Two requests, because neither source is enough alone. ``Ticker.splits``
+        and ``Ticker.dividends`` have the true dates and currencies, but after a
+        failed read some yfinance versions leave them empty, which looks like a
+        stock without any. The full-history frame is empty only when the read
+        failed, but it moves an event from a day without a price row to the row
+        before, merges two that land together, and drops a dividend's currency.
+        So the frame is the proof and the attributes are the answer.
+        """
+        try:
+            with _quiet_yfinance():
+                df = ticker.history(period="max", interval="1d", auto_adjust=False, actions=True)
+                if df is None or df.empty:
+                    return None
+                splits, dividends = ticker.splits, ticker.dividends
+        except YFRateLimitError as e:
+            raise RateLimited(self.name) from e
+        except Exception as e:  # yfinance raises many unrelated types
+            raise ProviderError(f"corporate actions: {type(e).__name__}: {e}", self.name) from e
+        if splits is None or dividends is None:
+            return None
+        ratios, amounts = _split_rows(splits), _dividend_rows(dividends)
+        if (not ratios and (df["Stock Splits"] > 0).any()) or (
+            not amounts and (df["Dividends"] > 0).any()
+        ):
+            return None
+        return ratios, amounts
+
     def _splits(self, ticker: Any) -> list[tuple[Any, float]]:
         """Every split Yahoo knows for ``ticker``: (timestamp, new shares per old share).
 
@@ -171,18 +237,12 @@ class YahooProvider:
         flag only covers dividends), so the splits are needed to undo it. Fails
         closed: if they can't be read, the bars would be silently adjusted.
         """
-        try:
-            with _quiet_yfinance():
-                series = ticker.splits
-        except YFRateLimitError as e:
-            raise RateLimited(self.name) from e
-        except Exception as e:  # yfinance raises many unrelated types
-            raise ProviderError(f"split history: {type(e).__name__}: {e}", self.name) from e
-        if series is None:
+        events = self._events(ticker)
+        if events is None:
             raise ProviderError(
                 "split history unavailable; refusing to return split-adjusted prices", self.name
             )
-        return [(ts, float(ratio)) for ts, ratio in series.items() if float(ratio) > 0]
+        return events[0]
 
     async def stream(self, symbols: Sequence[Symbol]) -> AsyncGenerator[Quote, None]:
         """Yield a quote for every regular-session price update until cancelled.
@@ -285,6 +345,27 @@ class YahooProvider:
 async def _close(sock: Any) -> None:
     with suppress(Exception):  # already gone; nothing to clean up
         await sock.close()
+
+
+def _split_rows(splits: Any) -> list[tuple[Any, float]]:
+    return [(ts, float(ratio)) for ts, ratio in splits.items() if ratio > 0]
+
+
+def _dividend_rows(dividends: Any) -> list[tuple[Any, float, str | None]]:
+    """(timestamp, amount, currency) per dividend, skipping missing and zero amounts.
+
+    yfinance returns a Series, or a DataFrame with a ``currency`` column when
+    Yahoo names the currency. A blank currency there is unknown, hence None.
+    """
+    if "currency" in getattr(dividends, "columns", ()):
+        amounts, currencies = dividends["Dividends"], list(dividends["currency"])
+    else:
+        amounts, currencies = dividends, [None] * len(dividends)
+    return [
+        (ts, float(amount), currency if isinstance(currency, str) and currency else None)
+        for (ts, amount), currency in zip(amounts.items(), currencies, strict=True)
+        if amount > 0
+    ]
 
 
 def _split_factor(bar_time: Any, splits: list[tuple[Any, float]]) -> float:

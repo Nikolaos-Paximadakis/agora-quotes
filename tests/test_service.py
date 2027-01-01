@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
-from fakes import FakeProvider, FakeStreamer
+from fakes import FakeActions, FakeProvider, FakeStreamer
 
 import agora_quotes as aq
 from agora_quotes import (
@@ -234,6 +234,61 @@ def test_history_falls_back() -> None:
         FakeProvider("backup", {"AAPL": 1.0}),
     )
     assert aq.get_history("AAPL", start="2026-01-01")[0].source == "backup"
+
+
+# get_actions -------------------------------------------------------------
+
+
+def test_actions_bounds_are_dates_in_the_callers_timezone() -> None:
+    p = FakeActions("p", {"ATHEX:EXAE": 1.0})
+    setup(p)
+    athens = ZoneInfo("Europe/Athens")
+    actions = aq.get_actions("EXAE.AT", start=datetime(2026, 1, 6, tzinfo=athens), end="2026-02-01")
+    assert actions.splits[0].symbol == "ATHEX:EXAE"
+    assert p.calls == [
+        ("get_actions", ["ATHEX:EXAE", "2026-01-06T00:00:00+00:00", "2026-02-01T00:00:00+00:00"])
+    ]
+
+
+def test_actions_end_defaults_to_now_and_includes_today() -> None:
+    p = FakeActions("p", {"AAPL": 1.0})
+    setup(p)
+    before = datetime.now(UTC).date()
+    aq.get_actions("AAPL", start="2026-01-01")
+    after = datetime.now(UTC).date()
+    end = datetime.fromisoformat(p.calls[0][1][2]).date()
+    assert before + timedelta(days=1) <= end <= after + timedelta(days=1)
+
+
+def test_actions_skip_a_provider_without_them() -> None:
+    plain = FakeProvider("plain", {"AAPL": 1.0})
+    setup(plain, FakeActions("actions", {"AAPL": 1.0}))
+    assert aq.get_actions("AAPL", start="2026-01-01").splits[0].source == "actions"
+    assert plain.calls == []
+
+
+def test_actions_fall_back_on_a_provider_error() -> None:
+    down = FakeActions("down", {}, fail=ProviderError("down", "down"))
+    setup(down, FakeActions("backup", {"AAPL": 1.0}))
+    assert aq.get_actions("AAPL", start="2026-01-01").splits[0].source == "backup"
+
+
+def test_actions_failure_raises_rather_than_reading_as_none() -> None:
+    setup(FakeActions("down", {}, fail=RateLimited("down")), FakeActions("other", {}))
+    with pytest.raises(RateLimited):
+        aq.get_actions("AAPL", start="2026-01-01")
+
+
+def test_actions_without_a_capable_provider_is_a_configuration_error() -> None:
+    setup(FakeProvider("plain", {"AAPL": 1.0}))
+    with pytest.raises(ConfigurationError, match="plain"):
+        aq.get_actions("AAPL", start="2026-01-01")
+
+
+def test_actions_reject_an_empty_range() -> None:
+    setup(FakeActions("p", {"AAPL": 1.0}))
+    with pytest.raises(ValueError, match="must be before"):
+        aq.get_actions("AAPL", start="2026-02-01", end="2026-02-01")
 
 
 # stream ------------------------------------------------------------------

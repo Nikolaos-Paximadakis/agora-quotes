@@ -7,7 +7,7 @@ datetime raises ``ValueError``; aware datetimes in other zones are converted.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal
 
 Interval = Literal["1m", "5m", "15m", "1h", "1d", "1wk", "1mo"]
@@ -60,3 +60,44 @@ class Bar:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "timestamp", _as_utc(self.timestamp, "timestamp"))
+
+
+@dataclass(frozen=True, slots=True)
+class Split:
+    """A share split. ``ratio`` is new shares per old share (2.0 = 2-for-1, 0.1 = 1-for-10).
+
+    A source may list other price adjustments as splits: Yahoo has GE's 2023
+    spin-off as 1.281. The ratio is right for adjusting prices, but check what
+    the event was before multiplying a number of shares by it.
+
+    ``ex_date`` is the first session at the new price, in exchange time.
+    """
+
+    symbol: str
+    ex_date: date
+    ratio: float
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
+class Dividend:
+    """A cash distribution per share, as the source states it.
+
+    ``amount`` is per share as held on ``ex_date``: unadjusted for later
+    splits, like ``Bar`` prices. ``currency`` is None when the source names
+    none, which for Yahoo means the currency the symbol is quoted in.
+    """
+
+    symbol: str
+    ex_date: date
+    amount: float
+    currency: str | None
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
+class CorporateActions:
+    """The splits and dividends of one instrument, each oldest first."""
+
+    splits: tuple[Split, ...]
+    dividends: tuple[Dividend, ...]

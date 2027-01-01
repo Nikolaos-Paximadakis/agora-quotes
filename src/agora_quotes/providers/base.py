@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 from typing import Protocol, runtime_checkable
 
 from agora_quotes.errors import AgoraQuotesError
-from agora_quotes.models import Bar, Interval, Quote
+from agora_quotes.models import Bar, CorporateActions, Interval, Quote
 from agora_quotes.symbols import Symbol
 
 
@@ -72,3 +72,18 @@ class StreamingProvider(Protocol):
     name: str
 
     def stream(self, symbols: Sequence[Symbol]) -> AsyncGenerator[Quote, None]: ...
+
+
+@runtime_checkable
+class ActionsProvider(Protocol):
+    """A provider that also knows splits and dividends."""
+
+    name: str
+
+    def get_actions(self, symbol: Symbol, start: datetime, end: datetime) -> CorporateActions:
+        """Actions whose ex-date is within ``bar_dates(start, end, "1d")``.
+
+        Must fail rather than return an empty result when the source could not
+        be read: no actions and unknown actions are different answers.
+        """
+        ...
