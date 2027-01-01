@@ -14,8 +14,8 @@ from agora_quotes.errors import (
     ProviderError,
     SymbolNotFound,
 )
-from agora_quotes.models import DAILY_INTERVALS, Bar, Interval, Quote
-from agora_quotes.providers.base import StreamingProvider
+from agora_quotes.models import DAILY_INTERVALS, Bar, CorporateActions, Interval, Quote
+from agora_quotes.providers.base import ActionsProvider, StreamingProvider
 from agora_quotes.symbols import Symbol, parse
 
 
@@ -125,6 +125,39 @@ def get_history(
     for provider in registry.settings().providers:
         try:
             return provider.get_history(sym, start_dt, end_dt, interval)
+        except AgoraQuotesError as e:
+            errors.append(e)
+    raise _pick_error(errors)
+
+
+def get_actions(
+    symbol: str,
+    start: str | date | datetime,
+    end: str | date | datetime | None = None,
+) -> CorporateActions:
+    """Return the splits and dividends with an ex-date from ``start`` up to ``end``.
+
+    Bounds are trading dates, as for daily bars in ``get_history``: ``end``'s
+    own date is excluded, and ``end`` defaults to now. Only providers that know
+    corporate actions are asked (``ConfigurationError`` if none is configured).
+    An empty result means the source lists none; if it can't be read, this
+    raises. Not cached.
+    """
+    sym = parse(symbol)
+    start_dt = _to_aware(start, "start")
+    end_dt = datetime.now(timezone.utc) if end is None else _to_aware(end, "end")
+    if start_dt >= end_dt:
+        raise ValueError(f"start ({start_dt}) must be before end ({end_dt})")
+    start_dt, end_dt = _whole_days(start_dt, end_dt)
+    configured = registry.settings().providers
+    providers = [p for p in configured if isinstance(p, ActionsProvider)]
+    if not providers:
+        names = [p.name for p in configured]
+        raise ConfigurationError(f"none of the configured providers {names} has corporate actions")
+    errors: list[AgoraQuotesError] = []
+    for provider in providers:
+        try:
+            return provider.get_actions(sym, start_dt, end_dt)
         except AgoraQuotesError as e:
             errors.append(e)
     raise _pick_error(errors)

@@ -23,7 +23,7 @@ import yfinance as yf
 from yfinance.exceptions import YFRateLimitError
 
 from agora_quotes.errors import AgoraQuotesError, ProviderError, RateLimited, SymbolNotFound
-from agora_quotes.models import Bar, Interval, Quote
+from agora_quotes.models import Bar, CorporateActions, Dividend, Interval, Quote, Split
 from agora_quotes.providers.base import bar_dates
 from agora_quotes.symbols import YAHOO_SUFFIXES, Symbol
 
@@ -164,6 +164,49 @@ class YahooProvider:
             )
         return bars
 
+    def get_actions(self, symbol: Symbol, start: datetime, end: datetime) -> CorporateActions:
+        """Splits and dividends from the one full-history request yfinance makes for them.
+
+        Yahoo divides a dividend by every later split, as it does prices, so the
+        amounts are un-adjusted with all known splits, not only those in range.
+        """
+        first, last = bar_dates(start, end, "1d")
+        ticker = yf.Ticker(yahoo_symbol(symbol))
+        try:
+            with _quiet_yfinance():
+                splits, dividends = ticker.splits, ticker.dividends
+        except YFRateLimitError as e:
+            raise RateLimited(self.name) from e
+        except Exception as e:  # yfinance raises many unrelated types
+            raise ProviderError(f"corporate actions: {type(e).__name__}: {e}", self.name) from e
+        unread = splits is None or dividends is None
+        if unread or (splits.empty and dividends.empty):
+            # An unknown symbol, a failed read and a stock without any action
+            # can all look like this, so ask whether the symbol exists.
+            if self._info(symbol).get("regularMarketPrice") is None:
+                raise SymbolNotFound(str(symbol), self.name)
+            if unread:
+                raise ProviderError("corporate actions unavailable", self.name)
+        ratios = _split_ratios(splits)
+        return CorporateActions(
+            splits=tuple(
+                Split(str(symbol), ts.date(), ratio, self.name)
+                for ts, ratio in ratios
+                if first <= ts.date() <= last
+            ),
+            dividends=tuple(
+                Dividend(
+                    symbol=str(symbol),
+                    ex_date=ts.date(),
+                    amount=_unadjust(amount, _split_factor(ts, ratios)),
+                    currency=currency,
+                    source=self.name,
+                )
+                for ts, amount, currency in _dividend_rows(dividends)
+                if first <= ts.date() <= last
+            ),
+        )
+
     def _splits(self, ticker: Any) -> list[tuple[Any, float]]:
         """Every split Yahoo knows for ``ticker``: (timestamp, new shares per old share).
 
@@ -182,7 +225,7 @@ class YahooProvider:
             raise ProviderError(
                 "split history unavailable; refusing to return split-adjusted prices", self.name
             )
-        return [(ts, float(ratio)) for ts, ratio in series.items() if float(ratio) > 0]
+        return _split_ratios(series)
 
     async def stream(self, symbols: Sequence[Symbol]) -> AsyncGenerator[Quote, None]:
         """Yield a quote for every regular-session price update until cancelled.
@@ -285,6 +328,27 @@ class YahooProvider:
 async def _close(sock: Any) -> None:
     with suppress(Exception):  # already gone; nothing to clean up
         await sock.close()
+
+
+def _split_ratios(series: Any) -> list[tuple[Any, float]]:
+    return [(ts, float(ratio)) for ts, ratio in series.items() if float(ratio) > 0]
+
+
+def _dividend_rows(dividends: Any) -> list[tuple[Any, float, str | None]]:
+    """(timestamp, amount, currency) per dividend, skipping missing and zero amounts.
+
+    yfinance returns a Series, or a DataFrame with a ``currency`` column when
+    Yahoo names the currency. A blank currency there is unknown, hence None.
+    """
+    if "currency" in getattr(dividends, "columns", ()):
+        amounts, currencies = dividends["Dividends"], list(dividends["currency"])
+    else:
+        amounts, currencies = dividends, [None] * len(dividends)
+    return [
+        (ts, float(amount), currency or None)
+        for (ts, amount), currency in zip(amounts.items(), currencies, strict=True)
+        if amount > 0
+    ]
 
 
 def _split_factor(bar_time: Any, splits: list[tuple[Any, float]]) -> float:

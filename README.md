@@ -69,6 +69,22 @@ The known exchanges are ATHEX, NASDAQ, NYSE, LSE, XETRA, STO (Nasdaq Stockholm),
 - **Twelve Data** returns at most 5000 bars per request. A range that reaches that cap raises `ProviderError` rather than silently returning a truncated list; ask for a shorter range.
 - **EODHD** serves at most 120 days of `1m` bars and 600 days of `5m`/`15m` bars per request (7200 days of `1h`). Longer ranges raise `ProviderError` before any request is made. The free plan serves one year of daily history; a range reaching further back raises `ProviderError` instead of returning only its recent part (or `[]`), so a fallback provider can answer it. Weekly and monthly bars start on the first trading day of the week or month. EODHD's free plan has no intraday data, so intraday requests on it raise `ProviderError`.
 
+### Splits and dividends
+
+`get_actions(symbol, start, end=None)` returns a `CorporateActions` with two tuples, oldest first. Dates are ex-dates on the exchange, bounded like daily bars (`end`'s own date is excluded).
+
+```python
+actions = aq.get_actions("AAPL", start="2020-01-01")
+actions.splits[0].ex_date, actions.splits[0].ratio         # 2020-08-31, 4.0 (new shares per old)
+actions.dividends[0].ex_date, actions.dividends[0].amount  # per share held that day
+```
+
+- **Amounts are unadjusted**, like bar prices, so the two can be combined: to adjust a series for splits, divide each close by the ratio of every split after it.
+- **Currency.** `Dividend.currency` is set when the source names one; it can differ from the currency the stock is quoted in. `None` means the source named none.
+- **Coverage.** Yahoo lists splits and cash dividends only: no mergers, delistings or rights issues. A date can be a few days off and a dividend can be listed twice, so check before relying on a single entry.
+- **Empty is not unknown.** No actions returns empty tuples; a source that can't be read raises.
+- **Providers.** Only Yahoo supports this for now. Without a provider that does, the call raises `ConfigurationError`.
+
 ### Streaming
 
 `aq.stream(symbols)` is an async generator that yields a `Quote` every time a price changes. It needs a provider that can stream: Yahoo (the default, no key needed) or Twelve Data (`agora-quotes[twelvedata]`).
@@ -146,7 +162,7 @@ Check the current terms before showing quotes to anyone other than yourself.
 
 ## Adding a provider
 
-1. Create `src/agora_quotes/providers/<name>.py` with a class that has a `name` attribute and the `get_quote`, `get_quotes` and `get_history` methods of `providers/base.py:Provider`. Methods receive parsed `Symbol` objects; convert them to the vendor's format (see `yahoo_symbol`) and set `Quote.symbol`/`Bar.symbol` to `str(symbol)`. Add `stream` (an async generator, see `providers/base.py:StreamingProvider`) if the source can push updates; `aq.stream` picks it up automatically.
+1. Create `src/agora_quotes/providers/<name>.py` with a class that has a `name` attribute and the `get_quote`, `get_quotes` and `get_history` methods of `providers/base.py:Provider`. Methods receive parsed `Symbol` objects; convert them to the vendor's format (see `yahoo_symbol`) and set `Quote.symbol`/`Bar.symbol` to `str(symbol)`. Add `get_actions` (see `providers/base.py:ActionsProvider`) if the source has splits and dividends. Add `stream` (an async generator, see `providers/base.py:StreamingProvider`) if the source can push updates; `aq.stream` picks it up automatically.
 2. Convert vendor responses into `Quote`/`Bar` with UTC timestamps. Set `delayed=False` only when the source says the data is real-time.
 3. Catch vendor exceptions and re-raise them as `SymbolNotFound`, `RateLimited` or `ProviderError` (`raise ... from e`).
 4. Read any API key from an environment variable and add it to `.env.example`.

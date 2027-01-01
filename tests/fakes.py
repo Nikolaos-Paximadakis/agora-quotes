@@ -5,7 +5,15 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, Sequence
 from datetime import datetime, timezone
 
-from agora_quotes import AgoraQuotesError, Bar, Interval, Quote, SymbolNotFound
+from agora_quotes import (
+    AgoraQuotesError,
+    Bar,
+    CorporateActions,
+    Interval,
+    Quote,
+    Split,
+    SymbolNotFound,
+)
 from agora_quotes.symbols import Symbol
 
 NOW = datetime(2026, 10, 2, 14, 0, tzinfo=timezone.utc)
@@ -65,3 +73,15 @@ class FakeStreamer(FakeProvider):
                 yield self._quote(s)
         finally:
             self.calls.append(("stream closed", []))
+
+
+class FakeActions(FakeProvider):
+    """A FakeProvider that also knows corporate actions; each symbol has one split."""
+
+    def get_actions(self, symbol: Symbol, start: datetime, end: datetime) -> CorporateActions:
+        self.calls.append(("get_actions", [str(symbol), start.isoformat(), end.isoformat()]))
+        if self.fail:
+            raise self.fail
+        if str(symbol) not in self.prices:
+            raise SymbolNotFound(str(symbol), self.name)
+        return CorporateActions((Split(str(symbol), start.date(), 2.0, self.name),), ())
