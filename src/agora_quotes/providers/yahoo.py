@@ -214,12 +214,14 @@ class YahooProvider:
         try:
             with _quiet_yfinance():
                 df = ticker.history(period="max", interval="1d", auto_adjust=False, actions=True)
+                if df is None or df.empty:
+                    return None
                 splits, dividends = ticker.splits, ticker.dividends
         except YFRateLimitError as e:
             raise RateLimited(self.name) from e
         except Exception as e:  # yfinance raises many unrelated types
             raise ProviderError(f"corporate actions: {type(e).__name__}: {e}", self.name) from e
-        if df is None or df.empty or splits is None or dividends is None:
+        if splits is None or dividends is None:
             return None
         ratios, amounts = _split_rows(splits), _dividend_rows(dividends)
         if (not ratios and (df["Stock Splits"] > 0).any()) or (

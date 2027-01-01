@@ -183,7 +183,8 @@ def test_a_failed_full_history_request_raises_with_the_real_yfinance(
         monkeypatch.setattr(yfinance.data.YfData, name, down)
     monkeypatch.setattr(yahoo.yf, "Ticker", HalfDown)
     provider = YahooProvider()
-    with pytest.raises(ProviderError):
+    error = "unavailable"  # recognised as unread, not an accident inside yfinance
+    with pytest.raises(ProviderError, match=error):
         if method == "get_actions":
             provider.get_actions(EXAE, START, END)
         else:
